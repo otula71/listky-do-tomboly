@@ -67,11 +67,16 @@
   text(size: 12pt)[Cenu si vyzvedněte v salonku s tombolou.]
 }
 
+
 // 3) text z tabulky, zalamuje se v šířce lístku minus padding
-//    ~ = pevná mezera,  \\ (dvě zpětná lomítka) = zalomení řádku
+//    ~ = pevná mezera,  \\ (dvě zpětná lomítka) = zalomení řádku, -- = pomlčka –,  --- = pomlčka —
 #let body-line(s) = {
   set align(center)
-  let parts = s.split("\\\\").map(p => p.replace("~", "\u{a0}"))
+  let parts = s.split("\\\\").map(p => p
+    .replace("~", "\u{a0}")        // pevná mezera
+    .replace("---", "\u{2014}")    // --- -> em pomlčka —
+    .replace("--", "\u{2013}")     // -- -> en pomlčka –
+  )
   text(size: 14pt, parts.join(linebreak()))
 }
 
