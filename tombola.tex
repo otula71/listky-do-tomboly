@@ -1,0 +1,143 @@
+% Překlad: lualatex tombola.tex   (dvakrát to není potřeba, vše je absolutně pozicované)
+% !TEX TS-program = lualatex
+\documentclass[a4paper]{article}
+\usepackage[a4paper,margin=0pt]{geometry}
+\usepackage{fontspec}
+\usepackage[czech]{babel}
+\usepackage[absolute,overlay]{textpos}
+\usepackage{luacode}
+\usepackage{xcolor}
+\definecolor{hlavnibarva}{HTML}{C0392B}
+\definecolor{tombolabarva}{HTML}{199F5d}
+
+
+% Linka kolem čísla na hlavních cenách
+\newlength{\rulethick}\setlength{\rulethick}{1.3pt}   % tloušťka linky
+\newlength{\rulegap}\setlength{\rulegap}{4mm}         % mezera mezi linkou a číslem
+\newif\ifruleedge
+\ruleedgefalse   % false = linka končí u paddingu, true = jde až k okraji lístku
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% NASTAVENÍ
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% Font -- sem dej libovolný nainstalovaný font (případně i s Path=, Extension=)
+\setmainfont{Linux Biolinum}
+%\setmainfont{URWClassico}
+
+% Rozměry lístku: 2 sloupce x 8 řádků na A4
+\newlength{\ticketw}\setlength{\ticketw}{105mm}
+\newlength{\ticketh}\setlength{\ticketh}{37.125mm}
+% Vnitřní odsazení (padding) -- na všech stranách lístku
+\newlength{\pad}\setlength{\pad}{10mm}
+\newlength{\pady}\setlength{\pady}{5mm}
+
+% Soubor s texty pro třetí typ lístků (jeden lístek = jeden řádek souboru)
+\newcommand{\csvfile}{vyroky.csv}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% OBSAH LÍSTKŮ
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% 1) hlavní cena
+% Číslo uprostřed, vlevo i vpravo linka až ke kraji řádku
+\newlength{\rulelift}
+\newcommand{\mainnumber}[1]{{%
+		\fontsize{28}{30}\selectfont
+		\setlength{\rulelift}{0.33em}% svislá poloha linky = zhruba střed číslic
+		\makebox[\linewidth][c]{%
+			\hbox to \dimexpr\linewidth\ifruleedge+2\pad\fi\relax{%
+				\leaders\hrule height \dimexpr\rulelift+\rulethick\relax depth -\rulelift\hfill
+				\hspace{\rulegap}{\color{hlavnibarva}\bfseries #1}\hspace{\rulegap}%
+				\leaders\hrule height \dimexpr\rulelift+\rulethick\relax depth -\rulelift\hfill}}}}
+\newcommand{\bodymain}[1]{%
+  {\color{hlavnibarva}\fontsize{28}{30}\selectfont\bfseries\mainnumber{#1}}\\[2.5mm]
+  {\huge Los vyhrává \textbf{hlavní} cenu}\\[2mm]
+  {\Large Slosování proběhne v hlavním sále.}}
+
+% 2) konkrétní cena
+\newcommand{\bodyprize}[1]{%
+  {\fontsize{23}{24}\selectfont Los vyhrává cenu č.\,\color{tombolabarva}\textbf{#1}}\\[2.5mm]
+  {\large Cenu si vyzvedněte v salonku s tombolou.}}
+
+% 3) text z tabulky -- zalamuje se v šířce lístku minus padding
+\newcommand{\bodyline}[1]{{\fontsize{14}{15}\selectfont #1\par}}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% MECHANIKA (obvykle není potřeba měnit)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+\newcounter{pos}\setcounter{pos}{0}
+\newlength{\tpx}\newlength{\tpy}
+
+% Vysází jeden lístek na další volné místo (po 16 lístcích nová strana)
+\newcommand{\ticket}[1]{%
+  \ifnum\value{pos}=16 \newpage\setcounter{pos}{0}\fi
+  \ifnum\value{pos}=0 \null\par\fi
+  \ifodd\value{pos}\setlength{\tpx}{\ticketw}\else\setlength{\tpx}{0pt}\fi
+  \tpy=\dimexpr\ticketh*\numexpr(\value{pos}-\ifodd\value{pos}1\else0\fi)/2\relax\relax
+  \begin{textblock*}{\ticketw}(\tpx,\tpy)
+    \noindent\parbox[c][\ticketh][c]{\ticketw}{%
+      \centering
+      %\parbox{\dimexpr\ticketw-2\pad\relax}{\centering #1}}%
+      \parbox[c][\dimexpr\ticketh-2\pady\relax][c]{\dimexpr\ticketw-2\pad\relax}{\centering #1}}%
+  \end{textblock*}%
+  \stepcounter{pos}}
+
+% Další typ lístků začne na nové straně (kvůli řezání po typech);
+% řádek \newsheet níže klidně smaž, pokud to nechceš
+\newcommand{\newsheet}{\ifnum\value{pos}>0 \setcounter{pos}{16}\fi}
+
+\newcommand{\ticketmain}[1]{\ticket{\bodymain{#1}}}
+\newcommand{\ticketprize}[1]{\ticket{\bodyprize{#1}}}
+\newcommand{\ticketline}[1]{\ticket{\bodyline{#1}}}
+
+% Lua: escapování speciálních znaků a načtení CSV
+\begin{luacode*}
+local map = {
+  ["\\"]="\\textbackslash{}", ["{"]="\\{", ["}"]="\\}", ["#"]="\\#",
+  ["$"]="\\$", ["%"]="\\%", ["&"]="\\&", ["_"]="\\_",
+  ["~"]="\\textasciitilde{}", ["^"]="\\textasciicircum{}"
+}
+function escape(s)
+  return (s:gsub("[{}#$%%&_^]", map))
+end
+
+function csvtickets(file)
+  local f = io.open(file, "r")
+  if not f then
+    tex.sprint("\\ticketline{!!! soubor " .. escape(file) .. " nenalezen !!!}")
+    return
+  end
+  for line in f:lines() do
+    line = line:gsub("^\239\187\191", ""):gsub("\r$", "")   -- BOM, CRLF
+    line = line:gsub('^"(.*)"$', "%1")                       -- obalové uvozovky
+    if line:match("%S") then
+      tex.sprint("\\ticketline{" .. escape(line) .. "}")
+    end
+  end
+  f:close()
+end
+\end{luacode*}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\begin{document}
+
+% --- hlavní ceny 1--10 ---
+\begin{luacode*}
+for i = 1, 10 do tex.sprint("\\ticketmain{" .. i .. "}") end
+\end{luacode*}
+\newsheet
+
+% --- konkrétní ceny 1--200 ---
+\begin{luacode*}
+for i = 1, 200 do tex.sprint("\\ticketprize{" .. i .. "}") end
+\end{luacode*}
+\newsheet
+
+% --- lístky z CSV ---
+\directlua{csvtickets("\csvfile")}
+
+\end{document}
